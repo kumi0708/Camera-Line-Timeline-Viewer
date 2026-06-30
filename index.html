@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Camera Line Timeline Viewer</title>
+    <link rel="stylesheet" href="styles.css">
+  </head>
+  <body>
+    <main class="app">
+      <header class="topbar">
+        <div>
+          <h1>Camera Line Timeline Viewer</h1>
+          <p id="statusText" class="status">Camera stopped</p>
+        </div>
+        <div class="controls" aria-label="Camera and capture controls">
+          <div class="modeControl" aria-label="Timeline mode">
+            <span>Mode</span>
+            <button id="normalModeButton" class="is-active" type="button" aria-pressed="true">Normal</button>
+            <button id="diffModeButton" type="button" aria-pressed="false">Diff</button>
+          </div>
+          <label class="thresholdControl" for="verticalDiffSaveThresholdSlider">
+            <span>V Save</span>
+            <input id="verticalDiffSaveThresholdSlider" type="range" min="0" max="30" step="1" value="1">
+            <output id="verticalDiffSaveThresholdValue" for="verticalDiffSaveThresholdSlider">1%</output>
+          </label>
+          <label class="thresholdControl" for="horizontalDiffSaveThresholdSlider">
+            <span>H Save</span>
+            <input id="horizontalDiffSaveThresholdSlider" type="range" min="0" max="30" step="1" value="1">
+            <output id="horizontalDiffSaveThresholdValue" for="horizontalDiffSaveThresholdSlider">1%</output>
+          </label>
+          <button id="startCameraButton" type="button">Start Camera</button>
+          <button id="stopCameraButton" type="button" disabled>Stop Camera</button>
+          <button id="startCaptureButton" type="button" disabled>Start Capture</button>
+          <button id="pauseCaptureButton" type="button" disabled>Pause Capture</button>
+          <button id="clearButton" type="button">Clear</button>
+          <button id="saveButton" type="button">Save Image</button>
+        </div>
+      </header>
+
+      <section class="panel">
+        <div class="panelHeader">
+          <h2>Camera Preview</h2>
+          <span id="cameraInfo">No stream</span>
+        </div>
+        <canvas id="cameraCanvas" width="800" height="450"></canvas>
+      </section>
+
+      <section class="panel">
+        <div class="panelHeader">
+          <h2>Vertical Line Timeline</h2>
+          <span>time -></span>
+        </div>
+        <canvas id="verticalTimelineCanvas" width="800" height="240"></canvas>
+      </section>
+
+      <section class="panel">
+        <div class="panelHeader">
+          <h2>Horizontal Line Timeline</h2>
+          <span>time downward</span>
+        </div>
+        <canvas id="horizontalTimelineCanvas" width="800" height="240"></canvas>
+      </section>
+    </main>
+
+    <video id="cameraVideo" autoplay playsinline muted hidden></video>
+    <canvas id="workCanvas" hidden></canvas>
+    <canvas id="lineResizeCanvas" hidden></canvas>
+    <script src="script.js"></script>
+  </body>
+</html>

@@ -1,0 +1,541 @@
+(function () {
+  "use strict";
+
+  const video = document.getElementById("cameraVideo");
+  const cameraCanvas = document.getElementById("cameraCanvas");
+  const verticalTimelineCanvas = document.getElementById("verticalTimelineCanvas");
+  const horizontalTimelineCanvas = document.getElementById("horizontalTimelineCanvas");
+  const workCanvas = document.getElementById("workCanvas");
+  const lineResizeCanvas = document.getElementById("lineResizeCanvas");
+
+  const cameraCtx = cameraCanvas.getContext("2d", { willReadFrequently: false });
+  const verticalCtx = verticalTimelineCanvas.getContext("2d");
+  const horizontalCtx = horizontalTimelineCanvas.getContext("2d");
+  const workCtx = workCanvas.getContext("2d", { willReadFrequently: true });
+  const lineResizeCtx = lineResizeCanvas.getContext("2d", { willReadFrequently: false });
+
+  const startCameraButton = document.getElementById("startCameraButton");
+  const stopCameraButton = document.getElementById("stopCameraButton");
+  const startCaptureButton = document.getElementById("startCaptureButton");
+  const pauseCaptureButton = document.getElementById("pauseCaptureButton");
+  const clearButton = document.getElementById("clearButton");
+  const saveButton = document.getElementById("saveButton");
+  const normalModeButton = document.getElementById("normalModeButton");
+  const diffModeButton = document.getElementById("diffModeButton");
+  const verticalDiffSaveThresholdSlider = document.getElementById("verticalDiffSaveThresholdSlider");
+  const verticalDiffSaveThresholdValue = document.getElementById("verticalDiffSaveThresholdValue");
+  const horizontalDiffSaveThresholdSlider = document.getElementById("horizontalDiffSaveThresholdSlider");
+  const horizontalDiffSaveThresholdValue = document.getElementById("horizontalDiffSaveThresholdValue");
+  const statusText = document.getElementById("statusText");
+  const cameraInfo = document.getElementById("cameraInfo");
+
+  let mediaStream = null;
+  let animationId = null;
+  let isCapturing = false;
+  let captureMode = "normal";
+  let previousVerticalLine = null;
+  let previousHorizontalLine = null;
+  let lastCaptureTime = 0;
+  const captureIntervalMs = 1000 / 60;
+  const diffThreshold = 10;
+  let verticalDiffSaveThresholdPercent = Number(verticalDiffSaveThresholdSlider.value);
+  let horizontalDiffSaveThresholdPercent = Number(horizontalDiffSaveThresholdSlider.value);
+  const timelineBackgroundColor = "#ffffff";
+  const settingsStorageKey = "cameraLineTimelineViewer.settings";
+
+  loadSavedSettings();
+  clearAllCanvases();
+  drawEmptyPreview();
+
+  startCameraButton.addEventListener("click", startCamera);
+  stopCameraButton.addEventListener("click", stopCamera);
+  startCaptureButton.addEventListener("click", startCapture);
+  pauseCaptureButton.addEventListener("click", pauseCapture);
+  clearButton.addEventListener("click", clearTimelines);
+  saveButton.addEventListener("click", saveCombinedImage);
+  normalModeButton.addEventListener("click", () => setCaptureMode("normal"));
+  diffModeButton.addEventListener("click", () => setCaptureMode("diff"));
+  verticalDiffSaveThresholdSlider.addEventListener("input", updateVerticalDiffSaveThreshold);
+  horizontalDiffSaveThresholdSlider.addEventListener("input", updateHorizontalDiffSaveThreshold);
+
+  async function startCamera() {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      setStatus("getUserMedia is not available in this browser.", true);
+      return;
+    }
+
+    try {
+      setStatus("Requesting camera access...");
+      mediaStream = await navigator.mediaDevices.getUserMedia({
+        video: {
+          width: { ideal: 1280 },
+          height: { ideal: 720 },
+          facingMode: "environment"
+        },
+        audio: false
+      });
+
+      video.srcObject = mediaStream;
+      await video.play();
+      syncWorkCanvasSize();
+
+      startCameraButton.disabled = true;
+      stopCameraButton.disabled = false;
+      startCaptureButton.disabled = false;
+      setStatus("Camera running");
+      updateCameraInfo();
+
+      if (animationId === null) {
+        animationId = requestAnimationFrame(renderLoop);
+      }
+    } catch (error) {
+      setStatus(`Camera error: ${error.message}`, true);
+    }
+  }
+
+  function stopCamera() {
+    pauseCapture();
+
+    if (mediaStream) {
+      mediaStream.getTracks().forEach((track) => track.stop());
+      mediaStream = null;
+    }
+
+    video.srcObject = null;
+    resetPreviousLines();
+    if (animationId !== null) {
+      cancelAnimationFrame(animationId);
+      animationId = null;
+    }
+
+    startCameraButton.disabled = false;
+    stopCameraButton.disabled = true;
+    startCaptureButton.disabled = true;
+    pauseCaptureButton.disabled = true;
+    cameraInfo.textContent = "No stream";
+    setStatus("Camera stopped");
+    drawEmptyPreview();
+  }
+
+  function startCapture() {
+    if (!mediaStream || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) {
+      setStatus("Start the camera before capturing.", true);
+      return;
+    }
+
+    isCapturing = true;
+    lastCaptureTime = 0;
+    document.body.classList.add("is-capturing");
+    startCaptureButton.disabled = true;
+    pauseCaptureButton.disabled = false;
+    setStatus("Capturing center lines");
+  }
+
+  function pauseCapture() {
+    isCapturing = false;
+    document.body.classList.remove("is-capturing");
+
+    if (mediaStream) {
+      startCaptureButton.disabled = false;
+      pauseCaptureButton.disabled = true;
+      setStatus("Capture paused");
+    }
+  }
+
+  function renderLoop(timestamp) {
+    if (mediaStream && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
+      if (workCanvas.width !== video.videoWidth || workCanvas.height !== video.videoHeight) {
+        syncWorkCanvasSize();
+      }
+
+      drawCameraPreview();
+      workCtx.drawImage(video, 0, 0, workCanvas.width, workCanvas.height);
+
+      if (isCapturing && timestamp - lastCaptureTime >= captureIntervalMs) {
+        captureCenterLines();
+        lastCaptureTime = timestamp;
+      }
+    }
+
+    animationId = requestAnimationFrame(renderLoop);
+  }
+
+  function syncWorkCanvasSize() {
+    const width = video.videoWidth || 640;
+    const height = video.videoHeight || 360;
+    workCanvas.width = width;
+    workCanvas.height = height;
+    updateCameraInfo();
+  }
+
+  function drawCameraPreview() {
+    const sourceWidth = video.videoWidth;
+    const sourceHeight = video.videoHeight;
+
+    cameraCtx.clearRect(0, 0, cameraCanvas.width, cameraCanvas.height);
+    drawContain(cameraCtx, video, sourceWidth, sourceHeight, cameraCanvas.width, cameraCanvas.height);
+    drawGuides(cameraCtx, cameraCanvas.width, cameraCanvas.height);
+  }
+
+  function drawGuides(ctx, width, height) {
+    const x = Math.floor(width / 2) + 0.5;
+    const y = Math.floor(height / 2) + 0.5;
+
+    ctx.save();
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.92)";
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x, height);
+    ctx.moveTo(0, y);
+    ctx.lineTo(width, y);
+    ctx.stroke();
+
+    ctx.strokeStyle = "rgba(20, 100, 165, 0.95)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x, height);
+    ctx.moveTo(0, y);
+    ctx.lineTo(width, y);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function captureCenterLines() {
+    const videoWidth = workCanvas.width;
+    const videoHeight = workCanvas.height;
+    if (!videoWidth || !videoHeight) {
+      return;
+    }
+
+    const centerX = Math.floor(videoWidth / 2);
+    const centerY = Math.floor(videoHeight / 2);
+    const verticalLine = workCtx.getImageData(centerX, 0, 1, videoHeight);
+    const horizontalLine = workCtx.getImageData(0, centerY, videoWidth, 1);
+    const shouldSaveVerticalLine = shouldSaveLine(verticalLine, previousVerticalLine, verticalDiffSaveThresholdPercent);
+    const shouldSaveHorizontalLine = shouldSaveLine(horizontalLine, previousHorizontalLine, horizontalDiffSaveThresholdPercent);
+
+    previousVerticalLine = cloneImageData(verticalLine);
+    previousHorizontalLine = cloneImageData(horizontalLine);
+
+    if (shouldSaveVerticalLine) {
+      appendVerticalLine(verticalLine, videoHeight);
+    }
+
+    if (shouldSaveHorizontalLine) {
+      appendHorizontalLine(horizontalLine, videoWidth);
+    }
+  }
+
+  function shouldSaveLine(currentLine, previousLine, saveThresholdPercent) {
+    if (captureMode !== "diff") {
+      return true;
+    }
+
+    if (!previousLine || previousLine.width !== currentLine.width || previousLine.height !== currentLine.height) {
+      return false;
+    }
+
+    return hasEnoughDifference(currentLine, previousLine, saveThresholdPercent);
+  }
+
+  function hasEnoughDifference(currentLine, previousLine, saveThresholdPercent) {
+    const current = currentLine.data;
+    const previous = previousLine.data;
+    let changedPixels = 0;
+    const pixelCount = current.length / 4;
+    const minimumChangedPixels = getMinimumChangedPixels(pixelCount, saveThresholdPercent);
+
+    for (let index = 0; index < current.length; index += 4) {
+      const redDiff = Math.abs(current[index] - previous[index]);
+      const greenDiff = Math.abs(current[index + 1] - previous[index + 1]);
+      const blueDiff = Math.abs(current[index + 2] - previous[index + 2]);
+      const maxDiff = Math.max(redDiff, greenDiff, blueDiff);
+
+      if (maxDiff > diffThreshold) {
+        changedPixels += 1;
+        if (changedPixels >= minimumChangedPixels) {
+          return true;
+        }
+      }
+    }
+
+    return false;
+  }
+
+  function getMinimumChangedPixels(pixelCount, saveThresholdPercent) {
+    if (saveThresholdPercent <= 0) {
+      return 1;
+    }
+
+    return Math.max(1, Math.ceil(pixelCount * (saveThresholdPercent / 100)));
+  }
+
+  function cloneImageData(sourceLine) {
+    return new ImageData(new Uint8ClampedArray(sourceLine.data), sourceLine.width, sourceLine.height);
+  }
+
+  function appendVerticalLine(imageData, sourceHeight) {
+    const width = verticalTimelineCanvas.width;
+    const height = verticalTimelineCanvas.height;
+
+    verticalCtx.drawImage(verticalTimelineCanvas, 1, 0, width - 1, height, 0, 0, width - 1, height);
+    verticalCtx.clearRect(width - 1, 0, 1, height);
+
+    lineResizeCanvas.width = 1;
+    lineResizeCanvas.height = sourceHeight;
+    lineResizeCtx.putImageData(imageData, 0, 0);
+    verticalCtx.imageSmoothingEnabled = false;
+    verticalCtx.drawImage(lineResizeCanvas, 0, 0, 1, sourceHeight, width - 1, 0, 1, height);
+  }
+
+  function appendHorizontalLine(imageData, sourceWidth) {
+    const width = horizontalTimelineCanvas.width;
+    const height = horizontalTimelineCanvas.height;
+
+    horizontalCtx.drawImage(horizontalTimelineCanvas, 0, 1, width, height - 1, 0, 0, width, height - 1);
+    horizontalCtx.clearRect(0, height - 1, width, 1);
+
+    lineResizeCanvas.width = sourceWidth;
+    lineResizeCanvas.height = 1;
+    lineResizeCtx.putImageData(imageData, 0, 0);
+    horizontalCtx.imageSmoothingEnabled = false;
+    horizontalCtx.drawImage(lineResizeCanvas, 0, 0, sourceWidth, 1, 0, height - 1, width, 1);
+  }
+
+  function clearTimelines() {
+    verticalCtx.clearRect(0, 0, verticalTimelineCanvas.width, verticalTimelineCanvas.height);
+    horizontalCtx.clearRect(0, 0, horizontalTimelineCanvas.width, horizontalTimelineCanvas.height);
+    fillTimelineBackgrounds();
+    resetPreviousLines();
+    setStatus(mediaStream ? "Timelines cleared" : "Camera stopped");
+  }
+
+  function clearAllCanvases() {
+    cameraCtx.clearRect(0, 0, cameraCanvas.width, cameraCanvas.height);
+    clearTimelines();
+  }
+
+  function fillTimelineBackgrounds() {
+    fillCanvas(verticalCtx, verticalTimelineCanvas, timelineBackgroundColor);
+    fillCanvas(horizontalCtx, horizontalTimelineCanvas, timelineBackgroundColor);
+  }
+
+  function drawEmptyPreview() {
+    fillCanvas(cameraCtx, cameraCanvas, "#0b0f14");
+    cameraCtx.save();
+    cameraCtx.fillStyle = "#94a3b8";
+    cameraCtx.font = "16px Arial, Helvetica, sans-serif";
+    cameraCtx.textAlign = "center";
+    cameraCtx.textBaseline = "middle";
+    cameraCtx.fillText("Start Camera", cameraCanvas.width / 2, cameraCanvas.height / 2);
+    drawGuides(cameraCtx, cameraCanvas.width, cameraCanvas.height);
+    cameraCtx.restore();
+  }
+
+  function fillCanvas(ctx, canvas, color) {
+    ctx.save();
+    ctx.fillStyle = color;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.restore();
+  }
+
+  function saveCombinedImage() {
+    const padding = 24;
+    const headerHeight = 34;
+    const gap = 20;
+    const outputWidth = 900;
+    const cameraHeight = Math.round((cameraCanvas.height / cameraCanvas.width) * outputWidth);
+    const timelineHeight = Math.round((verticalTimelineCanvas.height / verticalTimelineCanvas.width) * outputWidth);
+    const outputHeight = padding * 2 + (headerHeight * 3) + cameraHeight + timelineHeight * 2 + gap * 2;
+
+    const exportCanvas = document.createElement("canvas");
+    exportCanvas.width = outputWidth + padding * 2;
+    exportCanvas.height = outputHeight;
+    const exportCtx = exportCanvas.getContext("2d");
+
+    exportCtx.fillStyle = "#ffffff";
+    exportCtx.fillRect(0, 0, exportCanvas.width, exportCanvas.height);
+
+    let y = padding;
+    const settingsLabel = getSettingsLabel();
+    y = drawExportSection(exportCtx, `Camera Preview (${settingsLabel})`, cameraCanvas, padding, y, outputWidth, cameraHeight, headerHeight);
+    y += gap;
+    y = drawExportSection(exportCtx, `Vertical Line Timeline (${settingsLabel})`, verticalTimelineCanvas, padding, y, outputWidth, timelineHeight, headerHeight);
+    y += gap;
+    drawExportSection(exportCtx, `Horizontal Line Timeline (${settingsLabel})`, horizontalTimelineCanvas, padding, y, outputWidth, timelineHeight, headerHeight);
+
+    const link = document.createElement("a");
+    link.href = exportCanvas.toDataURL("image/png");
+    link.download = `line_timeline_${getFilenameSettingsLabel()}_${formatTimestamp(new Date())}.png`;
+    link.click();
+  }
+
+  function drawExportSection(ctx, title, sourceCanvas, x, y, width, height, headerHeight) {
+    ctx.fillStyle = "#17202c";
+    ctx.font = "bold 18px Arial, Helvetica, sans-serif";
+    ctx.textBaseline = "top";
+    ctx.fillText(title, x, y);
+
+    const imageY = y + headerHeight;
+    ctx.drawImage(sourceCanvas, x, imageY, width, height);
+    ctx.strokeStyle = "#d7dde5";
+    ctx.strokeRect(x, imageY, width, height);
+    return imageY + height;
+  }
+
+  function drawContain(ctx, source, sourceWidth, sourceHeight, targetWidth, targetHeight) {
+    if (!sourceWidth || !sourceHeight) {
+      return;
+    }
+
+    const scale = Math.min(targetWidth / sourceWidth, targetHeight / sourceHeight);
+    const drawWidth = sourceWidth * scale;
+    const drawHeight = sourceHeight * scale;
+    const dx = (targetWidth - drawWidth) / 2;
+    const dy = (targetHeight - drawHeight) / 2;
+
+    fillCanvas(ctx, cameraCanvas, "#0b0f14");
+    ctx.drawImage(source, dx, dy, drawWidth, drawHeight);
+  }
+
+  function formatTimestamp(date) {
+    const parts = [
+      date.getFullYear(),
+      pad2(date.getMonth() + 1),
+      pad2(date.getDate()),
+      "_",
+      pad2(date.getHours()),
+      pad2(date.getMinutes()),
+      pad2(date.getSeconds())
+    ];
+    return parts.join("");
+  }
+
+  function pad2(value) {
+    return String(value).padStart(2, "0");
+  }
+
+  function updateCameraInfo() {
+    if (!mediaStream) {
+      cameraInfo.textContent = "No stream";
+      return;
+    }
+
+    const width = video.videoWidth || workCanvas.width;
+    const height = video.videoHeight || workCanvas.height;
+    cameraInfo.textContent = width && height ? `${width} x ${height}` : "Starting stream";
+  }
+
+  function setCaptureMode(mode, persist) {
+    captureMode = mode;
+    resetPreviousLines();
+    normalModeButton.classList.toggle("is-active", mode === "normal");
+    diffModeButton.classList.toggle("is-active", mode === "diff");
+    normalModeButton.setAttribute("aria-pressed", String(mode === "normal"));
+    diffModeButton.setAttribute("aria-pressed", String(mode === "diff"));
+
+    if (persist !== false) {
+      saveSettings();
+    }
+
+    if (mediaStream) {
+      setStatus(mode === "diff" ? "Difference capture mode" : "Normal capture mode");
+    }
+  }
+
+  function updateVerticalDiffSaveThreshold() {
+    verticalDiffSaveThresholdPercent = Number(verticalDiffSaveThresholdSlider.value);
+    verticalDiffSaveThresholdValue.textContent = `${verticalDiffSaveThresholdPercent}%`;
+    resetPreviousLines();
+    saveSettings();
+
+    if (mediaStream && captureMode === "diff") {
+      setStatus(`Difference capture mode, V ${verticalDiffSaveThresholdPercent}%, H ${horizontalDiffSaveThresholdPercent}%`);
+    }
+  }
+
+  function updateHorizontalDiffSaveThreshold() {
+    horizontalDiffSaveThresholdPercent = Number(horizontalDiffSaveThresholdSlider.value);
+    horizontalDiffSaveThresholdValue.textContent = `${horizontalDiffSaveThresholdPercent}%`;
+    resetPreviousLines();
+    saveSettings();
+
+    if (mediaStream && captureMode === "diff") {
+      setStatus(`Difference capture mode, V ${verticalDiffSaveThresholdPercent}%, H ${horizontalDiffSaveThresholdPercent}%`);
+    }
+  }
+
+  function loadSavedSettings() {
+    try {
+      const savedSettings = JSON.parse(localStorage.getItem(settingsStorageKey) || "{}");
+      const savedVerticalThreshold = Number(
+        savedSettings.verticalDiffSaveThresholdPercent ?? savedSettings.diffSaveThresholdPercent
+      );
+      const savedHorizontalThreshold = Number(
+        savedSettings.horizontalDiffSaveThresholdPercent ?? savedSettings.diffSaveThresholdPercent
+      );
+      const min = Number(verticalDiffSaveThresholdSlider.min);
+      const max = Number(verticalDiffSaveThresholdSlider.max);
+
+      if (Number.isFinite(savedVerticalThreshold)) {
+        verticalDiffSaveThresholdPercent = Math.min(max, Math.max(min, Math.round(savedVerticalThreshold)));
+        verticalDiffSaveThresholdSlider.value = String(verticalDiffSaveThresholdPercent);
+      }
+
+      if (Number.isFinite(savedHorizontalThreshold)) {
+        horizontalDiffSaveThresholdPercent = Math.min(max, Math.max(min, Math.round(savedHorizontalThreshold)));
+        horizontalDiffSaveThresholdSlider.value = String(horizontalDiffSaveThresholdPercent);
+      }
+
+      verticalDiffSaveThresholdValue.textContent = `${verticalDiffSaveThresholdPercent}%`;
+      horizontalDiffSaveThresholdValue.textContent = `${horizontalDiffSaveThresholdPercent}%`;
+
+      if (savedSettings.captureMode === "diff" || savedSettings.captureMode === "normal") {
+        setCaptureMode(savedSettings.captureMode, false);
+      }
+    } catch (error) {
+      verticalDiffSaveThresholdValue.textContent = `${verticalDiffSaveThresholdPercent}%`;
+      horizontalDiffSaveThresholdValue.textContent = `${horizontalDiffSaveThresholdPercent}%`;
+    }
+  }
+
+  function saveSettings() {
+    try {
+      localStorage.setItem(settingsStorageKey, JSON.stringify({
+        captureMode,
+        verticalDiffSaveThresholdPercent,
+        horizontalDiffSaveThresholdPercent
+      }));
+    } catch (error) {
+      // Ignore storage errors so capture remains usable in restricted browser modes.
+    }
+  }
+
+  function getSettingsLabel() {
+    if (captureMode === "diff") {
+      return `Diff, V ${verticalDiffSaveThresholdPercent}%, H ${horizontalDiffSaveThresholdPercent}%`;
+    }
+
+    return "Normal";
+  }
+
+  function getFilenameSettingsLabel() {
+    if (captureMode === "diff") {
+      return `diff_v${verticalDiffSaveThresholdPercent}pct_h${horizontalDiffSaveThresholdPercent}pct`;
+    }
+
+    return "normal";
+  }
+
+  function resetPreviousLines() {
+    previousVerticalLine = null;
+    previousHorizontalLine = null;
+  }
+
+  function setStatus(message, isError) {
+    statusText.textContent = message;
+    statusText.classList.toggle("is-error", Boolean(isError));
+  }
+})();
