@@ -7,6 +7,7 @@ Camera Line Timeline Viewer is a web browser app that captures a webcam stream, 
 ### Features
 
 - Start and stop webcam preview with `getUserMedia()`
+- Select the camera device to use
 - Draw center vertical and horizontal guide lines on the camera preview
 - Start and pause timeline capture
 - Vertical center line timeline, appended from left to right
@@ -25,6 +26,7 @@ Camera Line Timeline Viewer is a web browser app that captures a webcam stream, 
 ### Usage
 
 Open the app through a local web server, then press `Start Camera`.
+After the browser grants camera access, use the `Camera` selector to switch devices.
 
 The easiest way on Windows is to double-click:
 
@@ -68,6 +70,7 @@ Camera Line Timeline Viewer は、Web カメラ映像から毎フレーム中央
 ### 機能
 
 - `getUserMedia()` による Web カメラプレビューの開始と停止
+- 使用するカメラデバイスの選択
 - カメラプレビュー上に中央の縦線と横線のガイドを表示
 - タイムライン取得の開始と一時停止
 - 中央の縦線を左から右へ積み重ねるタイムライン表示
@@ -86,6 +89,7 @@ Camera Line Timeline Viewer は、Web カメラ映像から毎フレーム中央
 ### 使い方
 
 ローカル Web サーバー経由でアプリを開き、`Start Camera` を押します。
+ブラウザでカメラアクセスを許可した後、`Camera` セレクターで使用するデバイスを切り替えられます。
 
 Windows では、次のファイルをダブルクリックするのが簡単です。
 

@@ -20,6 +20,7 @@
   const pauseCaptureButton = document.getElementById("pauseCaptureButton");
   const clearButton = document.getElementById("clearButton");
   const saveButton = document.getElementById("saveButton");
+  const cameraSelect = document.getElementById("cameraSelect");
   const normalModeButton = document.getElementById("normalModeButton");
   const diffModeButton = document.getElementById("diffModeButton");
   const verticalDiffSaveThresholdSlider = document.getElementById("verticalDiffSaveThresholdSlider");
@@ -35,6 +36,7 @@
   let captureMode = "normal";
   let previousVerticalLine = null;
   let previousHorizontalLine = null;
+  let selectedCameraDeviceId = "";
   let lastCaptureTime = 0;
   const captureIntervalMs = 1000 / 60;
   const diffThreshold = 10;
@@ -49,6 +51,7 @@
 
   startCameraButton.addEventListener("click", startCamera);
   stopCameraButton.addEventListener("click", stopCamera);
+  cameraSelect.addEventListener("change", changeCamera);
   startCaptureButton.addEventListener("click", startCapture);
   pauseCaptureButton.addEventListener("click", pauseCapture);
   clearButton.addEventListener("click", clearTimelines);
@@ -66,18 +69,13 @@
 
     try {
       setStatus("Requesting camera access...");
-      mediaStream = await navigator.mediaDevices.getUserMedia({
-        video: {
-          width: { ideal: 1280 },
-          height: { ideal: 720 },
-          facingMode: "environment"
-        },
-        audio: false
-      });
+      mediaStream = await requestCameraStream(selectedCameraDeviceId, true);
 
       video.srcObject = mediaStream;
       await video.play();
       syncWorkCanvasSize();
+      updateSelectedCameraFromStream();
+      await refreshCameraDevices();
 
       startCameraButton.disabled = true;
       stopCameraButton.disabled = false;
@@ -93,13 +91,133 @@
     }
   }
 
+  async function changeCamera() {
+    selectedCameraDeviceId = cameraSelect.value;
+    saveSettings();
+
+    if (!mediaStream) {
+      return;
+    }
+
+    const shouldResumeCapture = isCapturing;
+    pauseCapture();
+
+    try {
+      setStatus("Switching camera...");
+      stopMediaTracks();
+      mediaStream = await requestCameraStream(selectedCameraDeviceId, true);
+      video.srcObject = mediaStream;
+      await video.play();
+      syncWorkCanvasSize();
+      updateSelectedCameraFromStream();
+      await refreshCameraDevices();
+      resetPreviousLines();
+
+      startCameraButton.disabled = true;
+      stopCameraButton.disabled = false;
+      startCaptureButton.disabled = false;
+      setStatus("Camera switched");
+
+      if (shouldResumeCapture) {
+        startCapture();
+      }
+    } catch (error) {
+      setStatus(`Camera switch error: ${error.message}`, true);
+      mediaStream = null;
+      video.srcObject = null;
+      startCameraButton.disabled = false;
+      stopCameraButton.disabled = true;
+      startCaptureButton.disabled = true;
+      pauseCaptureButton.disabled = true;
+      cameraInfo.textContent = "No stream";
+      drawEmptyPreview();
+    }
+  }
+
+  function getCameraConstraints(deviceId) {
+    const videoConstraints = {
+      width: { ideal: 1280 },
+      height: { ideal: 720 }
+    };
+
+    if (deviceId) {
+      videoConstraints.deviceId = { exact: deviceId };
+    } else {
+      videoConstraints.facingMode = "environment";
+    }
+
+    return {
+      video: videoConstraints,
+      audio: false
+    };
+  }
+
+  async function requestCameraStream(deviceId, allowFallback) {
+    try {
+      return await navigator.mediaDevices.getUserMedia(getCameraConstraints(deviceId));
+    } catch (error) {
+      if (!allowFallback || !deviceId) {
+        throw error;
+      }
+
+      selectedCameraDeviceId = "";
+      cameraSelect.value = "";
+      saveSettings();
+      return navigator.mediaDevices.getUserMedia(getCameraConstraints(""));
+    }
+  }
+
+  async function refreshCameraDevices() {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) {
+      cameraSelect.disabled = true;
+      return;
+    }
+
+    const devices = await navigator.mediaDevices.enumerateDevices();
+    const cameras = devices.filter((device) => device.kind === "videoinput");
+    const previousValue = selectedCameraDeviceId;
+
+    cameraSelect.textContent = "";
+    cameraSelect.appendChild(createCameraOption("", "Default camera"));
+
+    cameras.forEach((camera, index) => {
+      cameraSelect.appendChild(createCameraOption(camera.deviceId, camera.label || `Camera ${index + 1}`));
+    });
+
+    const hasPreviousValue = cameras.some((camera) => camera.deviceId === previousValue);
+    cameraSelect.value = hasPreviousValue ? previousValue : "";
+    selectedCameraDeviceId = cameraSelect.value;
+    cameraSelect.disabled = cameras.length === 0;
+    saveSettings();
+  }
+
+  function createCameraOption(value, label) {
+    const option = document.createElement("option");
+    option.value = value;
+    option.textContent = label;
+    return option;
+  }
+
+  function updateSelectedCameraFromStream() {
+    if (!mediaStream) {
+      return;
+    }
+
+    const videoTrack = mediaStream.getVideoTracks()[0];
+    const settings = videoTrack ? videoTrack.getSettings() : {};
+
+    if (settings.deviceId) {
+      selectedCameraDeviceId = settings.deviceId;
+      cameraSelect.value = selectedCameraDeviceId;
+      saveSettings();
+    }
+  }
+
   function stopCamera() {
     pauseCapture();
 
-    if (mediaStream) {
-      mediaStream.getTracks().forEach((track) => track.stop());
-      mediaStream = null;
-    }
+    stopMediaTracks();
+    mediaStream = null;
 
     video.srcObject = null;
     resetPreviousLines();
@@ -112,9 +230,16 @@
     stopCameraButton.disabled = true;
     startCaptureButton.disabled = true;
     pauseCaptureButton.disabled = true;
+    cameraSelect.disabled = true;
     cameraInfo.textContent = "No stream";
     setStatus("Camera stopped");
     drawEmptyPreview();
+  }
+
+  function stopMediaTracks() {
+    if (mediaStream) {
+      mediaStream.getTracks().forEach((track) => track.stop());
+    }
   }
 
   function startCapture() {
@@ -495,6 +620,10 @@
       if (savedSettings.captureMode === "diff" || savedSettings.captureMode === "normal") {
         setCaptureMode(savedSettings.captureMode, false);
       }
+
+      if (typeof savedSettings.selectedCameraDeviceId === "string") {
+        selectedCameraDeviceId = savedSettings.selectedCameraDeviceId;
+      }
     } catch (error) {
       verticalDiffSaveThresholdValue.textContent = `${verticalDiffSaveThresholdPercent}%`;
       horizontalDiffSaveThresholdValue.textContent = `${horizontalDiffSaveThresholdPercent}%`;
@@ -506,7 +635,8 @@
       localStorage.setItem(settingsStorageKey, JSON.stringify({
         captureMode,
         verticalDiffSaveThresholdPercent,
-        horizontalDiffSaveThresholdPercent
+        horizontalDiffSaveThresholdPercent,
+        selectedCameraDeviceId
       }));
     } catch (error) {
       // Ignore storage errors so capture remains usable in restricted browser modes.

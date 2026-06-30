@@ -14,6 +14,12 @@
           <p id="statusText" class="status">Camera stopped</p>
         </div>
         <div class="controls" aria-label="Camera and capture controls">
+          <label class="cameraSelectControl" for="cameraSelect">
+            <span>Camera</span>
+            <select id="cameraSelect" disabled>
+              <option value="">Default camera</option>
+            </select>
+          </label>
           <div class="modeControl" aria-label="Timeline mode">
             <span>Mode</span>
             <button id="normalModeButton" class="is-active" type="button" aria-pressed="true">Normal</button>
