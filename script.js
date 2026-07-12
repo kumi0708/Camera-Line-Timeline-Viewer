@@ -27,6 +27,10 @@
   const verticalDiffSaveThresholdValue = document.getElementById("verticalDiffSaveThresholdValue");
   const horizontalDiffSaveThresholdSlider = document.getElementById("horizontalDiffSaveThresholdSlider");
   const horizontalDiffSaveThresholdValue = document.getElementById("horizontalDiffSaveThresholdValue");
+  const lineSpeedSlider = document.getElementById("lineSpeedSlider");
+  const lineSpeedValue = document.getElementById("lineSpeedValue");
+  const fixedLineModeButton = document.getElementById("fixedLineModeButton");
+  const randomLineModeButton = document.getElementById("randomLineModeButton");
   const statusText = document.getElementById("statusText");
   const cameraInfo = document.getElementById("cameraInfo");
 
@@ -42,7 +46,12 @@
   const diffThreshold = 10;
   let verticalDiffSaveThresholdPercent = Number(verticalDiffSaveThresholdSlider.value);
   let horizontalDiffSaveThresholdPercent = Number(horizontalDiffSaveThresholdSlider.value);
-  const timelineBackgroundColor = "#ffffff";
+  let lineSpeedPxPerSecond = Number(lineSpeedSlider.value);
+  let linePositionMode = "fixed";
+  const verticalLineState = { position: null, velocity: 0 };
+  const horizontalLineState = { position: null, velocity: 0 };
+  let lastWanderTimestamp = 0;
+  const timelineBackgroundColor = "#05080d";
   const settingsStorageKey = "cameraLineTimelineViewer.settings";
 
   loadSavedSettings();
@@ -60,6 +69,9 @@
   diffModeButton.addEventListener("click", () => setCaptureMode("diff"));
   verticalDiffSaveThresholdSlider.addEventListener("input", updateVerticalDiffSaveThreshold);
   horizontalDiffSaveThresholdSlider.addEventListener("input", updateHorizontalDiffSaveThreshold);
+  lineSpeedSlider.addEventListener("input", updateLineSpeed);
+  fixedLineModeButton.addEventListener("click", () => setLinePositionMode("fixed"));
+  randomLineModeButton.addEventListener("click", () => setLinePositionMode("random"));
 
   async function startCamera() {
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
@@ -80,6 +92,7 @@
       startCameraButton.disabled = true;
       stopCameraButton.disabled = false;
       startCaptureButton.disabled = false;
+      document.body.classList.add("is-camera-on");
       setStatus("Camera running");
       updateCameraInfo();
 
@@ -112,10 +125,12 @@
       updateSelectedCameraFromStream();
       await refreshCameraDevices();
       resetPreviousLines();
+      resetWanderingLines();
 
       startCameraButton.disabled = true;
       stopCameraButton.disabled = false;
       startCaptureButton.disabled = false;
+      document.body.classList.add("is-camera-on");
       setStatus("Camera switched");
 
       if (shouldResumeCapture) {
@@ -125,6 +140,7 @@
       setStatus(`Camera switch error: ${error.message}`, true);
       mediaStream = null;
       video.srcObject = null;
+      document.body.classList.remove("is-camera-on");
       startCameraButton.disabled = false;
       stopCameraButton.disabled = true;
       startCaptureButton.disabled = true;
@@ -221,11 +237,13 @@
 
     video.srcObject = null;
     resetPreviousLines();
+    resetWanderingLines();
     if (animationId !== null) {
       cancelAnimationFrame(animationId);
       animationId = null;
     }
 
+    document.body.classList.remove("is-camera-on");
     startCameraButton.disabled = false;
     stopCameraButton.disabled = true;
     startCaptureButton.disabled = true;
@@ -273,6 +291,7 @@
         syncWorkCanvasSize();
       }
 
+      updateWanderingLines(timestamp, workCanvas.width, workCanvas.height);
       drawCameraPreview();
       workCtx.drawImage(video, 0, 0, workCanvas.width, workCanvas.height);
 
@@ -283,6 +302,63 @@
     }
 
     animationId = requestAnimationFrame(renderLoop);
+  }
+
+  function updateWanderingLines(timestamp, maxX, maxY) {
+    if (linePositionMode !== "random") {
+      verticalLineState.position = maxX / 2;
+      verticalLineState.velocity = 0;
+      horizontalLineState.position = maxY / 2;
+      horizontalLineState.velocity = 0;
+      lastWanderTimestamp = 0;
+      return;
+    }
+
+    if (verticalLineState.position === null) {
+      verticalLineState.position = maxX / 2;
+    }
+    if (horizontalLineState.position === null) {
+      horizontalLineState.position = maxY / 2;
+    }
+
+    if (lastWanderTimestamp === 0) {
+      lastWanderTimestamp = timestamp;
+      return;
+    }
+
+    const dt = Math.min((timestamp - lastWanderTimestamp) / 1000, 0.2);
+    lastWanderTimestamp = timestamp;
+
+    stepWanderAxis(verticalLineState, dt, lineSpeedPxPerSecond, maxX);
+    stepWanderAxis(horizontalLineState, dt, lineSpeedPxPerSecond, maxY);
+  }
+
+  function stepWanderAxis(state, dt, maxSpeed, bound) {
+    if (maxSpeed <= 0 || dt <= 0) {
+      state.velocity = 0;
+      return;
+    }
+
+    const acceleration = maxSpeed * 1.5;
+    state.velocity += (Math.random() - 0.5) * 2 * acceleration * dt;
+    state.velocity = Math.max(-maxSpeed, Math.min(maxSpeed, state.velocity));
+    state.position += state.velocity * dt;
+
+    if (state.position < 0) {
+      state.position = 0;
+      state.velocity = Math.abs(state.velocity);
+    } else if (state.position > bound) {
+      state.position = bound;
+      state.velocity = -Math.abs(state.velocity);
+    }
+  }
+
+  function resetWanderingLines() {
+    verticalLineState.position = null;
+    verticalLineState.velocity = 0;
+    horizontalLineState.position = null;
+    horizontalLineState.velocity = 0;
+    lastWanderTimestamp = 0;
   }
 
   function syncWorkCanvasSize() {
@@ -299,12 +375,29 @@
 
     cameraCtx.clearRect(0, 0, cameraCanvas.width, cameraCanvas.height);
     drawContain(cameraCtx, video, sourceWidth, sourceHeight, cameraCanvas.width, cameraCanvas.height);
-    drawGuides(cameraCtx, cameraCanvas.width, cameraCanvas.height);
+
+    const projection = getContainProjection(sourceWidth, sourceHeight, cameraCanvas.width, cameraCanvas.height);
+    const guideX = projection.dx + (verticalLineState.position ?? sourceWidth / 2) * projection.scale;
+    const guideY = projection.dy + (horizontalLineState.position ?? sourceHeight / 2) * projection.scale;
+    drawGuides(cameraCtx, cameraCanvas.width, cameraCanvas.height, guideX, guideY);
   }
 
-  function drawGuides(ctx, width, height) {
-    const x = Math.floor(width / 2) + 0.5;
-    const y = Math.floor(height / 2) + 0.5;
+  function getContainProjection(sourceWidth, sourceHeight, targetWidth, targetHeight) {
+    if (!sourceWidth || !sourceHeight) {
+      return { scale: 1, dx: 0, dy: 0 };
+    }
+
+    const scale = Math.min(targetWidth / sourceWidth, targetHeight / sourceHeight);
+    return {
+      scale,
+      dx: (targetWidth - sourceWidth * scale) / 2,
+      dy: (targetHeight - sourceHeight * scale) / 2
+    };
+  }
+
+  function drawGuides(ctx, width, height, guideX, guideY) {
+    const x = Math.floor(guideX ?? width / 2) + 0.5;
+    const y = Math.floor(guideY ?? height / 2) + 0.5;
 
     ctx.save();
     ctx.strokeStyle = "rgba(255, 255, 255, 0.92)";
@@ -334,10 +427,10 @@
       return;
     }
 
-    const centerX = Math.floor(videoWidth / 2);
-    const centerY = Math.floor(videoHeight / 2);
-    const verticalLine = workCtx.getImageData(centerX, 0, 1, videoHeight);
-    const horizontalLine = workCtx.getImageData(0, centerY, videoWidth, 1);
+    const lineX = Math.min(videoWidth - 1, Math.max(0, Math.floor(verticalLineState.position ?? videoWidth / 2)));
+    const lineY = Math.min(videoHeight - 1, Math.max(0, Math.floor(horizontalLineState.position ?? videoHeight / 2)));
+    const verticalLine = workCtx.getImageData(lineX, 0, 1, videoHeight);
+    const horizontalLine = workCtx.getImageData(0, lineY, videoWidth, 1);
     const shouldSaveVerticalLine = shouldSaveLine(verticalLine, previousVerticalLine, verticalDiffSaveThresholdPercent);
     const shouldSaveHorizontalLine = shouldSaveLine(horizontalLine, previousHorizontalLine, horizontalDiffSaveThresholdPercent);
 
@@ -448,14 +541,14 @@
   }
 
   function drawEmptyPreview() {
-    fillCanvas(cameraCtx, cameraCanvas, "#0b0f14");
+    fillCanvas(cameraCtx, cameraCanvas, "#05080d");
     cameraCtx.save();
     cameraCtx.fillStyle = "#94a3b8";
     cameraCtx.font = "16px Arial, Helvetica, sans-serif";
     cameraCtx.textAlign = "center";
     cameraCtx.textBaseline = "middle";
     cameraCtx.fillText("Start Camera", cameraCanvas.width / 2, cameraCanvas.height / 2);
-    drawGuides(cameraCtx, cameraCanvas.width, cameraCanvas.height);
+    drawGuides(cameraCtx, cameraCanvas.width, cameraCanvas.height, cameraCanvas.width / 2, cameraCanvas.height / 2);
     cameraCtx.restore();
   }
 
@@ -511,18 +604,14 @@
   }
 
   function drawContain(ctx, source, sourceWidth, sourceHeight, targetWidth, targetHeight) {
+    fillCanvas(ctx, cameraCanvas, "#05080d");
+
     if (!sourceWidth || !sourceHeight) {
       return;
     }
 
-    const scale = Math.min(targetWidth / sourceWidth, targetHeight / sourceHeight);
-    const drawWidth = sourceWidth * scale;
-    const drawHeight = sourceHeight * scale;
-    const dx = (targetWidth - drawWidth) / 2;
-    const dy = (targetHeight - drawHeight) / 2;
-
-    fillCanvas(ctx, cameraCanvas, "#0b0f14");
-    ctx.drawImage(source, dx, dy, drawWidth, drawHeight);
+    const projection = getContainProjection(sourceWidth, sourceHeight, targetWidth, targetHeight);
+    ctx.drawImage(source, projection.dx, projection.dy, sourceWidth * projection.scale, sourceHeight * projection.scale);
   }
 
   function formatTimestamp(date) {
@@ -592,6 +681,30 @@
     }
   }
 
+  function updateLineSpeed() {
+    lineSpeedPxPerSecond = Number(lineSpeedSlider.value);
+    lineSpeedValue.textContent = `${lineSpeedPxPerSecond} px/s`;
+    saveSettings();
+  }
+
+  function setLinePositionMode(mode, persist) {
+    linePositionMode = mode;
+    fixedLineModeButton.classList.toggle("is-active", mode === "fixed");
+    randomLineModeButton.classList.toggle("is-active", mode === "random");
+    fixedLineModeButton.setAttribute("aria-pressed", String(mode === "fixed"));
+    randomLineModeButton.setAttribute("aria-pressed", String(mode === "random"));
+    lineSpeedSlider.disabled = mode !== "random";
+    resetWanderingLines();
+
+    if (persist !== false) {
+      saveSettings();
+    }
+
+    if (mediaStream) {
+      setStatus(mode === "random" ? "Scan line moving randomly" : "Scan line fixed at center");
+    }
+  }
+
   function loadSavedSettings() {
     try {
       const savedSettings = JSON.parse(localStorage.getItem(settingsStorageKey) || "{}");
@@ -624,9 +737,23 @@
       if (typeof savedSettings.selectedCameraDeviceId === "string") {
         selectedCameraDeviceId = savedSettings.selectedCameraDeviceId;
       }
+
+      const savedLineSpeed = Number(savedSettings.lineSpeedPxPerSecond);
+      const speedMin = Number(lineSpeedSlider.min);
+      const speedMax = Number(lineSpeedSlider.max);
+      if (Number.isFinite(savedLineSpeed)) {
+        lineSpeedPxPerSecond = Math.min(speedMax, Math.max(speedMin, Math.round(savedLineSpeed)));
+        lineSpeedSlider.value = String(lineSpeedPxPerSecond);
+      }
+      lineSpeedValue.textContent = `${lineSpeedPxPerSecond} px/s`;
+
+      if (savedSettings.linePositionMode === "fixed" || savedSettings.linePositionMode === "random") {
+        setLinePositionMode(savedSettings.linePositionMode, false);
+      }
     } catch (error) {
       verticalDiffSaveThresholdValue.textContent = `${verticalDiffSaveThresholdPercent}%`;
       horizontalDiffSaveThresholdValue.textContent = `${horizontalDiffSaveThresholdPercent}%`;
+      lineSpeedValue.textContent = `${lineSpeedPxPerSecond} px/s`;
     }
   }
 
@@ -636,7 +763,9 @@
         captureMode,
         verticalDiffSaveThresholdPercent,
         horizontalDiffSaveThresholdPercent,
-        selectedCameraDeviceId
+        selectedCameraDeviceId,
+        lineSpeedPxPerSecond,
+        linePositionMode
       }));
     } catch (error) {
       // Ignore storage errors so capture remains usable in restricted browser modes.
@@ -667,5 +796,70 @@
   function setStatus(message, isError) {
     statusText.textContent = message;
     statusText.classList.toggle("is-error", Boolean(isError));
+  }
+
+  // --- Presentation layer (view switch, settings drawer, camera PiP) ------
+
+  const settingsButton = document.getElementById("settingsButton");
+  const settingsDrawer = document.getElementById("settingsDrawer");
+  const drawerCloseButton = document.getElementById("drawerCloseButton");
+  const viewBothButton = document.getElementById("viewBothButton");
+  const viewVerticalButton = document.getElementById("viewVerticalButton");
+  const viewHorizontalButton = document.getElementById("viewHorizontalButton");
+  const pipToggleButton = document.getElementById("pipToggleButton");
+  const cameraPip = document.getElementById("cameraPip");
+  const viewModeStorageKey = "cameraLineTimelineViewer.viewMode";
+  const viewModes = ["both", "vertical", "horizontal"];
+
+  settingsButton.addEventListener("click", () => setDrawerOpen(!settingsDrawer.classList.contains("is-open")));
+  drawerCloseButton.addEventListener("click", () => setDrawerOpen(false));
+  viewBothButton.addEventListener("click", () => setViewMode("both"));
+  viewVerticalButton.addEventListener("click", () => setViewMode("vertical"));
+  viewHorizontalButton.addEventListener("click", () => setViewMode("horizontal"));
+  pipToggleButton.addEventListener("click", togglePip);
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
+      setDrawerOpen(false);
+    }
+  });
+
+  loadViewMode();
+
+  function setDrawerOpen(open) {
+    settingsDrawer.classList.toggle("is-open", open);
+    settingsDrawer.setAttribute("aria-hidden", String(!open));
+    settingsButton.classList.toggle("is-active", open);
+  }
+
+  function setViewMode(mode, persist) {
+    viewModes.forEach((name) => document.body.classList.toggle(`view-${name}`, name === mode));
+    viewBothButton.classList.toggle("is-active", mode === "both");
+    viewVerticalButton.classList.toggle("is-active", mode === "vertical");
+    viewHorizontalButton.classList.toggle("is-active", mode === "horizontal");
+
+    if (persist !== false) {
+      try {
+        localStorage.setItem(viewModeStorageKey, mode);
+      } catch (error) {
+        // Ignore storage errors.
+      }
+    }
+  }
+
+  function loadViewMode() {
+    try {
+      const savedMode = localStorage.getItem(viewModeStorageKey);
+      if (viewModes.includes(savedMode)) {
+        setViewMode(savedMode, false);
+      }
+    } catch (error) {
+      // Ignore storage errors.
+    }
+  }
+
+  function togglePip() {
+    const minimized = cameraPip.classList.toggle("is-min");
+    pipToggleButton.textContent = minimized ? "+" : "−";
+    pipToggleButton.setAttribute("aria-label", minimized ? "Expand preview" : "Minimize preview");
   }
 })();

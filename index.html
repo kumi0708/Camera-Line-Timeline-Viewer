@@ -4,69 +4,108 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Camera Line Timeline Viewer</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Inter:wght@400;500;600;700&display=swap">
     <link rel="stylesheet" href="styles.css">
   </head>
-  <body>
-    <main class="app">
-      <header class="topbar">
+  <body class="view-both">
+    <main class="stage">
+      <section class="artwork" aria-label="Timeline artwork">
+        <figure class="artView artView-vertical">
+          <canvas id="verticalTimelineCanvas" width="1600" height="600"></canvas>
+          <figcaption><em>Vertical slice</em><span>time &#8594;</span></figcaption>
+        </figure>
+        <figure class="artView artView-horizontal">
+          <canvas id="horizontalTimelineCanvas" width="1600" height="600"></canvas>
+          <figcaption><em>Horizontal slice</em><span>time &#8595;</span></figcaption>
+        </figure>
+      </section>
+
+      <header class="hud hudTop">
+        <span class="brandMark" aria-hidden="true"></span>
         <div>
-          <h1>Camera Line Timeline Viewer</h1>
+          <h1>Line Timeline</h1>
           <p id="statusText" class="status">Camera stopped</p>
-        </div>
-        <div class="controls" aria-label="Camera and capture controls">
-          <label class="cameraSelectControl" for="cameraSelect">
-            <span>Camera</span>
-            <select id="cameraSelect" disabled>
-              <option value="">Default camera</option>
-            </select>
-          </label>
-          <div class="modeControl" aria-label="Timeline mode">
-            <span>Mode</span>
-            <button id="normalModeButton" class="is-active" type="button" aria-pressed="true">Normal</button>
-            <button id="diffModeButton" type="button" aria-pressed="false">Diff</button>
-          </div>
-          <label class="thresholdControl" for="verticalDiffSaveThresholdSlider">
-            <span>V Save</span>
-            <input id="verticalDiffSaveThresholdSlider" type="range" min="0" max="30" step="1" value="1">
-            <output id="verticalDiffSaveThresholdValue" for="verticalDiffSaveThresholdSlider">1%</output>
-          </label>
-          <label class="thresholdControl" for="horizontalDiffSaveThresholdSlider">
-            <span>H Save</span>
-            <input id="horizontalDiffSaveThresholdSlider" type="range" min="0" max="30" step="1" value="1">
-            <output id="horizontalDiffSaveThresholdValue" for="horizontalDiffSaveThresholdSlider">1%</output>
-          </label>
-          <button id="startCameraButton" type="button">Start Camera</button>
-          <button id="stopCameraButton" type="button" disabled>Stop Camera</button>
-          <button id="startCaptureButton" type="button" disabled>Start Capture</button>
-          <button id="pauseCaptureButton" type="button" disabled>Pause Capture</button>
-          <button id="clearButton" type="button">Clear</button>
-          <button id="saveButton" type="button">Save Image</button>
         </div>
       </header>
 
-      <section class="panel">
-        <div class="panelHeader">
-          <h2>Camera Preview</h2>
-          <span id="cameraInfo">No stream</span>
-        </div>
+      <aside class="pip" id="cameraPip">
         <canvas id="cameraCanvas" width="800" height="450"></canvas>
-      </section>
-
-      <section class="panel">
-        <div class="panelHeader">
-          <h2>Vertical Line Timeline</h2>
-          <span>time -></span>
+        <div class="pipBar">
+          <span class="pipLabel">Live</span>
+          <span id="cameraInfo">No stream</span>
+          <button id="pipToggleButton" type="button" aria-label="Minimize preview">&#8722;</button>
         </div>
-        <canvas id="verticalTimelineCanvas" width="800" height="240"></canvas>
-      </section>
+      </aside>
 
-      <section class="panel">
-        <div class="panelHeader">
-          <h2>Horizontal Line Timeline</h2>
-          <span>time downward</span>
+      <nav class="hud transport" aria-label="Transport controls">
+        <button id="startCameraButton" type="button">Start Camera</button>
+        <button id="stopCameraButton" type="button" disabled>Stop Camera</button>
+        <span class="divider" aria-hidden="true"></span>
+        <button id="startCaptureButton" class="recordButton" type="button" disabled><span class="recDot" aria-hidden="true"></span>Capture</button>
+        <button id="pauseCaptureButton" class="recordButton" type="button" disabled><span class="recDot is-live" aria-hidden="true"></span>Pause</button>
+        <span class="divider" aria-hidden="true"></span>
+        <div class="viewSwitch" role="group" aria-label="View">
+          <button id="viewBothButton" class="is-active" type="button">Both</button>
+          <button id="viewVerticalButton" type="button">Vert</button>
+          <button id="viewHorizontalButton" type="button">Horiz</button>
         </div>
-        <canvas id="horizontalTimelineCanvas" width="800" height="240"></canvas>
-      </section>
+        <span class="divider" aria-hidden="true"></span>
+        <button id="clearButton" type="button">Clear</button>
+        <button id="saveButton" type="button">Save</button>
+        <button id="settingsButton" type="button" aria-label="Settings">Settings</button>
+      </nav>
+
+      <aside class="drawer" id="settingsDrawer" aria-hidden="true">
+        <div class="drawerHeader">
+          <h2>Settings</h2>
+          <button id="drawerCloseButton" type="button" aria-label="Close settings">&#215;</button>
+        </div>
+        <div class="drawerBody">
+          <section class="settingBlock">
+            <h3>Input</h3>
+            <label class="cameraSelectControl" for="cameraSelect">
+              <span>Camera</span>
+              <select id="cameraSelect" disabled>
+                <option value="">Default camera</option>
+              </select>
+            </label>
+          </section>
+
+          <section class="settingBlock">
+            <h3>Capture</h3>
+            <div class="modeControl" aria-label="Timeline mode">
+              <span>Mode</span>
+              <button id="normalModeButton" class="is-active" type="button" aria-pressed="true">Normal</button>
+              <button id="diffModeButton" type="button" aria-pressed="false">Diff</button>
+            </div>
+            <label class="thresholdControl" for="verticalDiffSaveThresholdSlider">
+              <span>V Save</span>
+              <input id="verticalDiffSaveThresholdSlider" type="range" min="0" max="30" step="1" value="1">
+              <output id="verticalDiffSaveThresholdValue" for="verticalDiffSaveThresholdSlider">1%</output>
+            </label>
+            <label class="thresholdControl" for="horizontalDiffSaveThresholdSlider">
+              <span>H Save</span>
+              <input id="horizontalDiffSaveThresholdSlider" type="range" min="0" max="30" step="1" value="1">
+              <output id="horizontalDiffSaveThresholdValue" for="horizontalDiffSaveThresholdSlider">1%</output>
+            </label>
+          </section>
+
+          <section class="settingBlock">
+            <h3>Scan Line</h3>
+            <div class="modeControl" aria-label="Line position mode">
+              <span>Line</span>
+              <button id="fixedLineModeButton" class="is-active" type="button" aria-pressed="true">Fixed</button>
+              <button id="randomLineModeButton" type="button" aria-pressed="false">Random</button>
+            </div>
+            <label class="thresholdControl" for="lineSpeedSlider">
+              <span>Speed</span>
+              <input id="lineSpeedSlider" type="range" min="1" max="120" step="1" value="20" disabled>
+              <output id="lineSpeedValue" for="lineSpeedSlider">20 px/s</output>
+            </label>
+          </section>
+        </div>
+      </aside>
     </main>
 
     <video id="cameraVideo" autoplay playsinline muted hidden></video>
