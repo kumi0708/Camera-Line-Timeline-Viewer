@@ -29,8 +29,10 @@
   const horizontalDiffSaveThresholdValue = document.getElementById("horizontalDiffSaveThresholdValue");
   const lineSpeedSlider = document.getElementById("lineSpeedSlider");
   const lineSpeedValue = document.getElementById("lineSpeedValue");
-  const fixedLineModeButton = document.getElementById("fixedLineModeButton");
-  const randomLineModeButton = document.getElementById("randomLineModeButton");
+  const fixedVerticalLineModeButton = document.getElementById("fixedVerticalLineModeButton");
+  const randomVerticalLineModeButton = document.getElementById("randomVerticalLineModeButton");
+  const fixedHorizontalLineModeButton = document.getElementById("fixedHorizontalLineModeButton");
+  const randomHorizontalLineModeButton = document.getElementById("randomHorizontalLineModeButton");
   const statusText = document.getElementById("statusText");
   const cameraInfo = document.getElementById("cameraInfo");
 
@@ -47,7 +49,8 @@
   let verticalDiffSaveThresholdPercent = Number(verticalDiffSaveThresholdSlider.value);
   let horizontalDiffSaveThresholdPercent = Number(horizontalDiffSaveThresholdSlider.value);
   let lineSpeedPxPerSecond = Number(lineSpeedSlider.value);
-  let linePositionMode = "fixed";
+  let verticalLinePositionMode = "fixed";
+  let horizontalLinePositionMode = "fixed";
   const verticalLineState = { position: null, velocity: 0 };
   const horizontalLineState = { position: null, velocity: 0 };
   let lastWanderTimestamp = 0;
@@ -70,8 +73,10 @@
   verticalDiffSaveThresholdSlider.addEventListener("input", updateVerticalDiffSaveThreshold);
   horizontalDiffSaveThresholdSlider.addEventListener("input", updateHorizontalDiffSaveThreshold);
   lineSpeedSlider.addEventListener("input", updateLineSpeed);
-  fixedLineModeButton.addEventListener("click", () => setLinePositionMode("fixed"));
-  randomLineModeButton.addEventListener("click", () => setLinePositionMode("random"));
+  fixedVerticalLineModeButton.addEventListener("click", () => setVerticalLinePositionMode("fixed"));
+  randomVerticalLineModeButton.addEventListener("click", () => setVerticalLinePositionMode("random"));
+  fixedHorizontalLineModeButton.addEventListener("click", () => setHorizontalLinePositionMode("fixed"));
+  randomHorizontalLineModeButton.addEventListener("click", () => setHorizontalLinePositionMode("random"));
 
   async function startCamera() {
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
@@ -293,7 +298,7 @@
 
       updateWanderingLines(timestamp, workCanvas.width, workCanvas.height);
       drawCameraPreview();
-      workCtx.drawImage(video, 0, 0, workCanvas.width, workCanvas.height);
+      drawMirrored(workCtx, video, workCanvas.width, 0, 0, workCanvas.width, workCanvas.height);
 
       if (isCapturing && timestamp - lastCaptureTime >= captureIntervalMs) {
         captureCenterLines();
@@ -305,19 +310,27 @@
   }
 
   function updateWanderingLines(timestamp, maxX, maxY) {
-    if (linePositionMode !== "random") {
+    const verticalIsRandom = verticalLinePositionMode === "random";
+    const horizontalIsRandom = horizontalLinePositionMode === "random";
+
+    if (!verticalIsRandom) {
       verticalLineState.position = maxX / 2;
       verticalLineState.velocity = 0;
+    }
+    if (!horizontalIsRandom) {
       horizontalLineState.position = maxY / 2;
       horizontalLineState.velocity = 0;
+    }
+
+    if (!verticalIsRandom && !horizontalIsRandom) {
       lastWanderTimestamp = 0;
       return;
     }
 
-    if (verticalLineState.position === null) {
+    if (verticalIsRandom && verticalLineState.position === null) {
       verticalLineState.position = maxX / 2;
     }
-    if (horizontalLineState.position === null) {
+    if (horizontalIsRandom && horizontalLineState.position === null) {
       horizontalLineState.position = maxY / 2;
     }
 
@@ -329,8 +342,12 @@
     const dt = Math.min((timestamp - lastWanderTimestamp) / 1000, 0.2);
     lastWanderTimestamp = timestamp;
 
-    stepWanderAxis(verticalLineState, dt, lineSpeedPxPerSecond, maxX);
-    stepWanderAxis(horizontalLineState, dt, lineSpeedPxPerSecond, maxY);
+    if (verticalIsRandom) {
+      stepWanderAxis(verticalLineState, dt, lineSpeedPxPerSecond, maxX);
+    }
+    if (horizontalIsRandom) {
+      stepWanderAxis(horizontalLineState, dt, lineSpeedPxPerSecond, maxY);
+    }
   }
 
   function stepWanderAxis(state, dt, maxSpeed, bound) {
@@ -354,8 +371,18 @@
   }
 
   function resetWanderingLines() {
+    resetVerticalLineState();
+    resetHorizontalLineState();
+    lastWanderTimestamp = 0;
+  }
+
+  function resetVerticalLineState() {
     verticalLineState.position = null;
     verticalLineState.velocity = 0;
+    lastWanderTimestamp = 0;
+  }
+
+  function resetHorizontalLineState() {
     horizontalLineState.position = null;
     horizontalLineState.velocity = 0;
     lastWanderTimestamp = 0;
@@ -611,7 +638,15 @@
     }
 
     const projection = getContainProjection(sourceWidth, sourceHeight, targetWidth, targetHeight);
-    ctx.drawImage(source, projection.dx, projection.dy, sourceWidth * projection.scale, sourceHeight * projection.scale);
+    drawMirrored(ctx, source, targetWidth, projection.dx, projection.dy, sourceWidth * projection.scale, sourceHeight * projection.scale);
+  }
+
+  function drawMirrored(ctx, source, targetWidth, dx, dy, drawWidth, drawHeight) {
+    ctx.save();
+    ctx.translate(targetWidth, 0);
+    ctx.scale(-1, 1);
+    ctx.drawImage(source, dx, dy, drawWidth, drawHeight);
+    ctx.restore();
   }
 
   function formatTimestamp(date) {
@@ -687,22 +722,44 @@
     saveSettings();
   }
 
-  function setLinePositionMode(mode, persist) {
-    linePositionMode = mode;
-    fixedLineModeButton.classList.toggle("is-active", mode === "fixed");
-    randomLineModeButton.classList.toggle("is-active", mode === "random");
-    fixedLineModeButton.setAttribute("aria-pressed", String(mode === "fixed"));
-    randomLineModeButton.setAttribute("aria-pressed", String(mode === "random"));
-    lineSpeedSlider.disabled = mode !== "random";
-    resetWanderingLines();
+  function setVerticalLinePositionMode(mode, persist) {
+    verticalLinePositionMode = mode;
+    fixedVerticalLineModeButton.classList.toggle("is-active", mode === "fixed");
+    randomVerticalLineModeButton.classList.toggle("is-active", mode === "random");
+    fixedVerticalLineModeButton.setAttribute("aria-pressed", String(mode === "fixed"));
+    randomVerticalLineModeButton.setAttribute("aria-pressed", String(mode === "random"));
+    resetVerticalLineState();
+    updateLineSpeedSliderEnabled();
 
     if (persist !== false) {
       saveSettings();
     }
 
     if (mediaStream) {
-      setStatus(mode === "random" ? "Scan line moving randomly" : "Scan line fixed at center");
+      setStatus(mode === "random" ? "Vertical line moving randomly" : "Vertical line fixed at center");
     }
+  }
+
+  function setHorizontalLinePositionMode(mode, persist) {
+    horizontalLinePositionMode = mode;
+    fixedHorizontalLineModeButton.classList.toggle("is-active", mode === "fixed");
+    randomHorizontalLineModeButton.classList.toggle("is-active", mode === "random");
+    fixedHorizontalLineModeButton.setAttribute("aria-pressed", String(mode === "fixed"));
+    randomHorizontalLineModeButton.setAttribute("aria-pressed", String(mode === "random"));
+    resetHorizontalLineState();
+    updateLineSpeedSliderEnabled();
+
+    if (persist !== false) {
+      saveSettings();
+    }
+
+    if (mediaStream) {
+      setStatus(mode === "random" ? "Horizontal line moving randomly" : "Horizontal line fixed at center");
+    }
+  }
+
+  function updateLineSpeedSliderEnabled() {
+    lineSpeedSlider.disabled = verticalLinePositionMode !== "random" && horizontalLinePositionMode !== "random";
   }
 
   function loadSavedSettings() {
@@ -747,8 +804,12 @@
       }
       lineSpeedValue.textContent = `${lineSpeedPxPerSecond} px/s`;
 
-      if (savedSettings.linePositionMode === "fixed" || savedSettings.linePositionMode === "random") {
-        setLinePositionMode(savedSettings.linePositionMode, false);
+      if (savedSettings.verticalLinePositionMode === "fixed" || savedSettings.verticalLinePositionMode === "random") {
+        setVerticalLinePositionMode(savedSettings.verticalLinePositionMode, false);
+      }
+
+      if (savedSettings.horizontalLinePositionMode === "fixed" || savedSettings.horizontalLinePositionMode === "random") {
+        setHorizontalLinePositionMode(savedSettings.horizontalLinePositionMode, false);
       }
     } catch (error) {
       verticalDiffSaveThresholdValue.textContent = `${verticalDiffSaveThresholdPercent}%`;
@@ -765,7 +826,8 @@
         horizontalDiffSaveThresholdPercent,
         selectedCameraDeviceId,
         lineSpeedPxPerSecond,
-        linePositionMode
+        verticalLinePositionMode,
+        horizontalLinePositionMode
       }));
     } catch (error) {
       // Ignore storage errors so capture remains usable in restricted browser modes.

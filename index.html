@@ -93,14 +93,19 @@
 
           <section class="settingBlock">
             <h3>Scan Line</h3>
-            <div class="modeControl" aria-label="Line position mode">
-              <span>Line</span>
-              <button id="fixedLineModeButton" class="is-active" type="button" aria-pressed="true">Fixed</button>
-              <button id="randomLineModeButton" type="button" aria-pressed="false">Random</button>
+            <div class="modeControl" aria-label="Vertical line position mode">
+              <span>V Line</span>
+              <button id="fixedVerticalLineModeButton" class="is-active" type="button" aria-pressed="true">Fixed</button>
+              <button id="randomVerticalLineModeButton" type="button" aria-pressed="false">Random</button>
+            </div>
+            <div class="modeControl" aria-label="Horizontal line position mode">
+              <span>H Line</span>
+              <button id="fixedHorizontalLineModeButton" class="is-active" type="button" aria-pressed="true">Fixed</button>
+              <button id="randomHorizontalLineModeButton" type="button" aria-pressed="false">Random</button>
             </div>
             <label class="thresholdControl" for="lineSpeedSlider">
               <span>Speed</span>
-              <input id="lineSpeedSlider" type="range" min="1" max="120" step="1" value="20" disabled>
+              <input id="lineSpeedSlider" type="range" min="1" max="800" step="1" value="20" disabled>
               <output id="lineSpeedValue" for="lineSpeedSlider">20 px/s</output>
             </label>
           </section>
